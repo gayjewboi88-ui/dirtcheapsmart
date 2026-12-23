@@ -1,0 +1,14 @@
+[package]
+name = "dirtcheapsmart"
+version = "0.1.0"
+edition = "2024"
+description = "Local Qwen3.5-0.8B chat for Radeon integrated graphics"
+
+[features]
+default = ["vulkan"]
+vulkan = ["llama-cpp-2/vulkan"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+llama-cpp-2 = { version = "=0.1.161", default-features = false }

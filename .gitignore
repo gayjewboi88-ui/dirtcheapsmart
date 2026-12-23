@@ -1,0 +1,5 @@
+/target/
+/model/
+*.gguf
+/Qwen3.5-0.8B.tar
+/SHA256SUMS

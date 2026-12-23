@@ -1,0 +1,37 @@
+name: Build Windows Vulkan runner
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+      CARGO_TARGET_DIR: 'D:\target'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          $version = '1.4.357.0'
+          $installer = "$env:RUNNER_TEMP\VulkanSDK.exe"
+          curl.exe -fsSL --retry 3 -o $installer "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe"
+          if ((Get-FileHash $installer).Hash -ne '81F474711E9042F4CD22B31B2F7A8870DB2E428B21586FB43DD80150BE97310D') {
+            throw 'Vulkan SDK checksum mismatch'
+          }
+          & $installer --accept-licenses --default-answer --confirm-command install
+          if ($LASTEXITCODE -ne 0) { throw 'SDK installation failed' }
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$version"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$version\Bin"
+      - run: cargo build --locked --release
+      - run: cargo test --locked --release
+      - run: D:\target\release\dirtcheapsmart.exe --list-devices
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-x64
+          path: D:\target\release\dirtcheapsmart.exe
+          if-no-files-found: error
