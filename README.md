@@ -8,16 +8,25 @@ No API key, server, or Python installation is needed to chat.
 
 ## Linux quick start
 
-[Download the Linux x86-64 archive](https://github.com/gayjewboi88-ui/dirtcheapsmart/releases/download/v0.1.0/dirtcheapsmart-0.1.0-linux-x86_64.tar.gz)
-and its [SHA-256 checksum](https://github.com/gayjewboi88-ui/dirtcheapsmart/releases/download/v0.1.0/dirtcheapsmart-0.1.0-linux-x86_64.tar.gz.sha256).
+**Already have v0.1.0?** The same GGUF works. Download just the
+[new binary](https://github.com/gayjewboi88-ui/dirtcheapsmart/releases/download/v0.2.0/dirtcheapsmart)
+and its [checksum](https://github.com/gayjewboi88-ui/dirtcheapsmart/releases/download/v0.2.0/dirtcheapsmart.sha256)
+beside your model. Verify with `sha256sum -c dirtcheapsmart.sha256`, then run
+`chmod +x dirtcheapsmart` and `./dirtcheapsmart --tune`.
+
+**First install**
+
+[Download the Linux x86-64 archive](https://github.com/gayjewboi88-ui/dirtcheapsmart/releases/download/v0.2.0/dirtcheapsmart-0.2.0-linux-x86_64.tar.gz)
+and its [SHA-256 checksum](https://github.com/gayjewboi88-ui/dirtcheapsmart/releases/download/v0.2.0/dirtcheapsmart-0.2.0-linux-x86_64.tar.gz.sha256).
 The archive includes the executable and model. Run these commands in the download directory.
 
 ```sh
-sha256sum -c dirtcheapsmart-0.1.0-linux-x86_64.tar.gz.sha256 &&
-tar -xzf dirtcheapsmart-0.1.0-linux-x86_64.tar.gz &&
-cd dirtcheapsmart-0.1.0-linux-x86_64 &&
+sha256sum -c dirtcheapsmart-0.2.0-linux-x86_64.tar.gz.sha256 &&
+tar -xzf dirtcheapsmart-0.2.0-linux-x86_64.tar.gz &&
+cd dirtcheapsmart-0.2.0-linux-x86_64 &&
 ./dirtcheapsmart --list-devices &&
-./dirtcheapsmart
+./dirtcheapsmart --tune &&
+./dirtcheapsmart --stats
 ```
 
 Check the startup line for your Radeon. Enter a message and press Enter.
@@ -42,27 +51,58 @@ The bundled binary needs the Vulkan loader even in CPU mode.
 
 ## Find the fastest setting
 
-Run these commands from the extracted directory.
+Run `./dirtcheapsmart --tune` once on your computer, then choose how to chat.
 
-```sh
-./dirtcheapsmart --bench
-./dirtcheapsmart --device gpu "Explain why the sky looks blue."
-./dirtcheapsmart --device cpu --threads 4
-```
+| Command | What runs |
+| --- | --- |
+| `./dirtcheapsmart --stats` | Fastest saved configuration, including CPU-only if it won |
+| `./dirtcheapsmart --device hybrid --stats` | Fastest saved split using **both** the CPU and Radeon |
+| `./dirtcheapsmart --device cpu --threads 4 --physical-cores` | CPU workers restricted to one logical CPU per physical core |
+| `./dirtcheapsmart --device gpu` | Requests full GPU offload |
+| `./dirtcheapsmart --bench` | Fixed 64-step comparisons on CPU, a six-layer split and GPU, where available |
 
-The default prefers an integrated Radeon and requests all layers on the selected
-GPU. If no hardware GPU is available it uses the CPU. To require a particular
-device, pass its listed name, e.g. `--device Vulkan0`. Use `--verbose` to check
-the number of layers offloaded.
+The tuner screens thread counts and six GPU layer budgets (3, 4, 6, 10, 14 and
+22) plus full offload. It starts with 20 warm decode steps per setting, then
+rechecks the two leaders, best CPU and best hybrid with 64 steps each.
+On a Ryzen 3 7320C with all four cores and eight threads visible, it also tries
+restricting workers to one logical CPU per core. This affects only the runner.
+If Linux hides the topology, normal scheduling still works.
 
-Ryzen integrated graphics share system memory with the CPU. Either device can
-win. Compare the **tokens/s** printed by `--bench` and use the faster device.
-It replays the same prompt and continuation on the selected GPU and then the CPU.
-It times 64 single-token decode steps with greedy sampling after a warm-up,
-excluding model loading, prompt processing and screen output. Chat uses top-k
-and top-p sampling, so actual speeds will vary.
+The benchmark replays identical tokens and selects the highest score each step.
+It excludes startup, prompt processing and printing. The tuner remembers the
+winners under `$XDG_CACHE_HOME/dirtcheapsmart` (normally `~/.cache/dirtcheapsmart`).
+Rerun it after changing your power settings, drivers or cooling. Explicit
+`--threads` or `--gpu-layers` overrides the saved plan.
 
-- If GPU allocation fails, try `--gpu-layers 12 --context 1024` or `--device cpu`.
+### What hybrid mode does
+
+The CPU evaluates the first blocks and Vulkan evaluates the last blocks of **one
+model for one conversation**. A split keeps most operations on the device holding
+the corresponding weights. Before tuning, automatic mode prefers a Radeon and
+uses a GPU layer budget of 6, or uses CPU if no hardware GPU is available.
+This checkpoint counts the output and an unused prediction block in that budget,
+leaving four active decoder blocks on Vulkan and twenty on the CPU. The driver
+can keep unsupported tensors on the CPU. To inspect placement, run
+`./dirtcheapsmart --device hybrid --verbose`. To pick a specific card, use
+`--device Vulkan0 --gpu-layers 6` with the name from `--list-devices`.
+
+Each block needs the output of the preceding one, and integrated graphics share
+RAM bandwidth with the CPU. The separate rates do not add. Use `--stats` to
+see time to first token after loading and the rate for subsequent reply tokens.
+50 tokens/s requires an average of 20 ms per output token.
+
+### Faster decoding options
+
+- `--greedy` takes the highest score directly, skipping random sampling and the
+  large candidate buffer. This can produce more repetitive answers.
+- `--lookahead` uses greedy decoding and checks up to seven predicted tokens in a
+  batch. It finds repeated text in the current prompt and answer, verifies each
+  prediction with Qwen, and rolls back mismatches. It works best for copying
+  and repeated code. Free-form prose can be slower. It uses extra memory for
+  rollback, and batch rounding can change answers. Use it with `--stats` to
+  see the number of accepted draft tokens.
+- If GPU allocation fails, try `--device hybrid --gpu-layers 3 --context 1024`
+  or `--device cpu`. If Vulkan drivers are unavailable, use a CPU-only build.
 - Use `--tokens 512` for longer answers (default 256). The default 2048-token
   context covers the whole conversation. Use `/reset` when it fills or raise
   `--context` at the cost of extra memory.
@@ -81,7 +121,7 @@ cargo run --release --locked -- --model /path/to/Qwen3.5-0.8B-Q4_K_M.gguf --benc
 ```
 
 If Vulkan isn't installed, build with `cargo build --release --locked --no-default-features`.
-To run the model-backed test, place the GGUF in the project root or set
+To run the model-backed tests, place the GGUF in the project root or set
 `DCS_TEST_MODEL` to its path and run `cargo test --release --locked -- --ignored`.
 
 ## Model provenance

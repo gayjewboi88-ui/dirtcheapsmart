@@ -3,9 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release tag, e.g. v0.1.0 (a new build requires a draft)
+        description: Release tag, e.g. v0.2.0 (a new build requires a draft)
         type: string
         required: true
+      requantize:
+        description: Rebuild the GGUF from the original checkpoint
+        type: boolean
+        default: false
       package_only:
         description: Package existing Linux assets from a release or draft
         type: boolean
@@ -27,20 +31,36 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Verify source archive
+      - name: Verify release target
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(gh release view "$TAG" --json isDraft -q .isDraft)" = true
+      - name: Reuse the published Q4_K_M model
+        if: '!inputs.requantize'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.0 -p "$GGUF" -p QWEN-LICENSE.txt
+          echo "3b7652ba863e29834f1271e70887518a41df941a8f770bcc6ec3a9f52e93bf56  $GGUF" | sha256sum -c
+          echo 'bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a  QWEN-LICENSE.txt' | sha256sum -c
+      - name: Verify source archive
+        if: inputs.requantize
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           gh release download qwen-2fc06364715b967f1860aea9cf38778875588b17 -p Qwen3.5-0.8B.tar
           echo 'd238d75104c1a4af66866abd3ea6e9a6fc44d30b6c56be8a232bef6d03fdd181  Qwen3.5-0.8B.tar' | sha256sum -c
           tar xf Qwen3.5-0.8B.tar
           cp model/LICENSE QWEN-LICENSE.txt
-      - name: Install native and conversion dependencies
+      - name: Install native dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libclang-dev libvulkan-dev glslc spirv-headers ninja-build
+      - name: Install conversion dependencies
+        if: inputs.requantize
+        run: |
           curl -fsSL --retry 3 https://codeload.github.com/ggml-org/llama.cpp/tar.gz/d81235049384534c167caea52b85a694f6103d14 -o src.tar.gz
           mkdir llama-src
           tar xzf src.tar.gz -C llama-src --strip-components=1
@@ -51,6 +71,7 @@ jobs:
           venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1
           venv/bin/pip install -r llama-src/requirements/requirements-convert_legacy_llama.txt
       - name: Quantize the text model
+        if: inputs.requantize
         run: |
           venv/bin/python llama-src/convert_hf_to_gguf.py model --outtype f16 --outfile qwen-f16.gguf
           llama-b11429/llama-quantize qwen-f16.gguf "$GGUF" Q4_K_M 4
@@ -62,11 +83,12 @@ jobs:
           }
           cargo test --release --locked -- --include-ignored
           cp target/release/dirtcheapsmart .
+          sha256sum dirtcheapsmart > dirtcheapsmart.sha256
           ./dirtcheapsmart --device cpu --bench
       - name: Attach Linux binary and GGUF to draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dirtcheapsmart "$GGUF" QWEN-LICENSE.txt THIRD-PARTY.txt
+        run: gh release upload "$TAG" dirtcheapsmart dirtcheapsmart.sha256 "$GGUF" QWEN-LICENSE.txt THIRD-PARTY.txt
   package:
     needs: build
     if: "!cancelled() && (inputs.package_only || needs.build.result == 'success')"
