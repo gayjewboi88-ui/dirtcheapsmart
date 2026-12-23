@@ -1,19 +1,19 @@
-name: Prepare Linux runner and Qwen bundle
+name: Build Linux x86-64 bundle
 on:
   workflow_dispatch:
     inputs:
-      draft_tag:
-        description: Existing draft release, e.g. v0.1.0
+      release_tag:
+        description: Release tag, e.g. v0.1.0 (a new build requires a draft)
         type: string
         required: true
       package_only:
-        description: Reuse an existing Linux binary and GGUF from the draft
+        description: Package existing Linux assets from a release or draft
         type: boolean
         default: false
 permissions:
   contents: write
 env:
-  TAG: ${{ inputs.draft_tag }}
+  TAG: ${{ inputs.release_tag }}
   GGUF: Qwen3.5-0.8B-Q4_K_M.gguf
 jobs:
   build:
@@ -66,30 +66,43 @@ jobs:
       - name: Attach Linux binary and GGUF to draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dirtcheapsmart "$GGUF" QWEN-LICENSE.txt
+        run: gh release upload "$TAG" dirtcheapsmart "$GGUF" QWEN-LICENSE.txt THIRD-PARTY.txt
   package:
     needs: build
-    if: always() && (inputs.package_only || needs.build.result == 'success')
+    if: "!cancelled() && (inputs.package_only || needs.build.result == 'success')"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Bundle the two executables, model and notices
+      - name: Package and smoke-test Linux distribution
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$(gh release view "$TAG" --json isDraft -q .isDraft)" = true
-          name="dirtcheapsmart-${TAG#v}-x64"
+          name="dirtcheapsmart-${TAG#v}-linux-x86_64"
           mkdir "$name"
-          for file in dirtcheapsmart dirtcheapsmart.exe "$GGUF" QWEN-LICENSE.txt; do
-            gh release download "$TAG" -p "$file" -D "$name"
-          done
-          chmod +x "$name/dirtcheapsmart"
-          cp README.md THIRD-PARTY.txt "$name"
-          zip -qr -1 "$name.zip" "$name"
-          unzip -tq "$name.zip"
-          sha256sum "$name.zip" > SHA256SUMS
-          (cd "$name" && sha256sum dirtcheapsmart dirtcheapsmart.exe "$GGUF" QWEN-LICENSE.txt) >> SHA256SUMS
-          gh release upload "$TAG" "$name.zip" SHA256SUMS THIRD-PARTY.txt
+          gh release download "$TAG" -D "$name" -p dirtcheapsmart -p "$GGUF" -p QWEN-LICENSE.txt -p THIRD-PARTY.txt
+          cp README.md "$name/"
+          (
+            cd "$name"
+            chmod 755 dirtcheapsmart
+            sha256sum dirtcheapsmart "$GGUF" QWEN-LICENSE.txt THIRD-PARTY.txt README.md > SHA256SUMS
+          )
+          tar -czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          mkdir smoke
+          tar -xzf "$name.tar.gz" -C smoke
+          cd "smoke/$name"
+          sha256sum -c SHA256SUMS
+          if ! dpkg-query -W libvulkan1 >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libvulkan1
+          fi
+          ./dirtcheapsmart --device cpu --bench
+      - name: Attach Linux archive and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="dirtcheapsmart-${TAG#v}-linux-x86_64"
+          gh release upload "$TAG" "$name.tar.gz" "$name.tar.gz.sha256"

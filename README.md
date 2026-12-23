@@ -1,41 +1,53 @@
 # DirtCheapSmart
 
-Run Qwen3.5-0.8B locally on a Ryzen laptop. This Rust terminal app uses
+Run Qwen3.5-0.8B locally on Linux with a Ryzen processor. This Rust terminal app uses
 [llama.cpp](https://github.com/ggml-org/llama.cpp) through
 [llama-cpp-2](https://github.com/utilityai/llama-cpp-rs). It streams text,
 keeps the model loaded between messages, and reuses the conversation cache.
 No API key, server, or Python installation is needed to chat.
 
-## Quick start
+## Linux quick start
 
-[Download the x64 bundle for Windows and Linux](https://github.com/gayjewboi88-ui/dirtcheapsmart/releases/download/v0.1.0/dirtcheapsmart-0.1.0-x64.zip)
-and **extract the entire ZIP**. Keep the GGUF next to the executable.
+[Download the Linux x86-64 archive](https://github.com/gayjewboi88-ui/dirtcheapsmart/releases/download/v0.1.0/dirtcheapsmart-0.1.0-linux-x86_64.tar.gz)
+and its [SHA-256 checksum](https://github.com/gayjewboi88-ui/dirtcheapsmart/releases/download/v0.1.0/dirtcheapsmart-0.1.0-linux-x86_64.tar.gz.sha256).
+The archive includes the executable and model. Run these commands in the download directory.
 
-- **Windows 10 or 11** — Install a current AMD Radeon graphics driver, then open
-  `dirtcheapsmart.exe`. If Windows reports a missing MSVC runtime, install the
-  [Microsoft Visual C++ x64 redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- **Linux x86-64** — Install the Vulkan loader and a Radeon Vulkan driver
-  (on Debian, `libvulkan1 mesa-vulkan-drivers`). In the extracted directory run
-  `chmod +x dirtcheapsmart` and then `./dirtcheapsmart`.
+```sh
+sha256sum -c dirtcheapsmart-0.1.0-linux-x86_64.tar.gz.sha256 &&
+tar -xzf dirtcheapsmart-0.1.0-linux-x86_64.tar.gz &&
+cd dirtcheapsmart-0.1.0-linux-x86_64 &&
+./dirtcheapsmart --list-devices &&
+./dirtcheapsmart
+```
 
-The binaries target AVX2-capable processors such as AMD Ryzen. The Vulkan loader
-must be installed even to run the bundled build in CPU mode. A CPU-only source
-build is available below.
-
-Check the startup line for your Radeon, then type a message and press Enter.
+Check the startup line for your Radeon. Enter a message and press Enter.
 Use `/reset` to clear the conversation or `/quit` to leave. Prompts and replies
-stay on your machine.
+stay on your machine. Keep the GGUF beside the executable.
+
+### Linux requirements
+
+The prebuilt runner needs an AVX2 processor, glibc 2.38 or newer, a recent
+libstdc++ (GLIBCXX_3.4.30), and the Vulkan loader. For Radeon acceleration
+install Mesa's RADV driver. If Vulkan is missing, install these packages for
+your distribution.
+
+| Distribution | Command |
+| --- | --- |
+| Ubuntu 24.04+ or Debian 13+ | `sudo apt install libvulkan1 mesa-vulkan-drivers` |
+| Fedora | `sudo dnf install vulkan-loader mesa-vulkan-drivers` |
+| Arch Linux | `sudo pacman -S --needed vulkan-icd-loader vulkan-radeon` |
+
+If your distribution ships an older glibc, build from source below.
+The bundled binary needs the Vulkan loader even in CPU mode.
 
 ## Find the fastest setting
 
-In PowerShell, run these commands in the extracted folder. On Linux replace
-`.\dirtcheapsmart.exe` with `./dirtcheapsmart`.
+Run these commands from the extracted directory.
 
-```powershell
-.\dirtcheapsmart.exe --list-devices
-.\dirtcheapsmart.exe --bench
-.\dirtcheapsmart.exe --device gpu "Explain why the sky looks blue."
-.\dirtcheapsmart.exe --device cpu --threads 4
+```sh
+./dirtcheapsmart --bench
+./dirtcheapsmart --device gpu "Explain why the sky looks blue."
+./dirtcheapsmart --device cpu --threads 4
 ```
 
 The default prefers an integrated Radeon and requests all layers on the selected
@@ -59,9 +71,7 @@ and top-p sampling, so actual speeds will vary.
 ## Build from source
 
 Install stable Rust, a C++17 toolchain, CMake, libclang, and the Vulkan SDK
-(including glslc and SPIR-V headers). For Windows use MSVC x64, LLVM and the
-[LunarG SDK](https://vulkan.lunarg.com/). The manual Windows build workflow
-shows the tested SDK version. On Debian 13 the native build packages are
+(including glslc and SPIR-V headers). On Debian 13 the native build packages are
 `build-essential cmake libclang-dev libvulkan-dev glslc spirv-headers`.
 
 ```sh
