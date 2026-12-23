@@ -1,12 +1,18 @@
 name: Build Windows Vulkan runner
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: Optional existing draft release for the tested executable
+        type: string
 permissions:
-  contents: read
+  contents: write
 jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 45
     env:
+      CMAKE_GENERATOR: Ninja
       CMAKE_BUILD_PARALLEL_LEVEL: '4'
       LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
       CARGO_TARGET_DIR: 'D:\target'
@@ -27,7 +33,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SDK installation failed' }
           Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$version"
           Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$version\Bin"
-      - run: cargo build --locked --release
+      - name: Build with MSVC and Ninja
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          cargo build --locked --release 2>&1 | Tee-Object build.log
+          if ($LASTEXITCODE -ne 0) {
+            Select-String -Path build.log -Pattern 'error[: ]|FAILED:|fatal|panicked|not found' |
+              Select-Object -Last 12 | ForEach-Object { Write-Host "::error::$($_.Line)" }
+            exit 1
+          }
       - run: cargo test --locked --release
       - run: D:\target\release\dirtcheapsmart.exe --list-devices
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -35,3 +51,13 @@ jobs:
           name: windows-x64
           path: D:\target\release\dirtcheapsmart.exe
           if-no-files-found: error
+      - name: Attach executable to the requested draft
+        if: inputs.draft_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.draft_tag }}
+        run: |
+          if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a version tag' }
+          $draft = gh release view $env:TAG --json isDraft --jq .isDraft
+          if ($draft -ne 'true') { throw 'Expected an existing draft' }
+          gh release upload $env:TAG D:\target\release\dirtcheapsmart.exe
