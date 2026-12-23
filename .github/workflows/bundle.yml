@@ -1,0 +1,95 @@
+name: Prepare Linux runner and Qwen bundle
+on:
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: Existing draft release, e.g. v0.1.0
+        type: string
+        required: true
+      package_only:
+        description: Reuse an existing Linux binary and GGUF from the draft
+        type: boolean
+        default: false
+permissions:
+  contents: write
+env:
+  TAG: ${{ inputs.draft_tag }}
+  GGUF: Qwen3.5-0.8B-Q4_K_M.gguf
+jobs:
+  build:
+    if: '!inputs.package_only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "$TAG" --json isDraft -q .isDraft)" = true
+          gh release download qwen-2fc06364715b967f1860aea9cf38778875588b17 -p Qwen3.5-0.8B.tar
+          echo 'd238d75104c1a4af66866abd3ea6e9a6fc44d30b6c56be8a232bef6d03fdd181  Qwen3.5-0.8B.tar' | sha256sum -c
+          tar xf Qwen3.5-0.8B.tar
+          cp model/LICENSE QWEN-LICENSE.txt
+      - name: Install native and conversion dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libclang-dev libvulkan-dev glslc spirv-headers ninja-build
+          curl -fsSL --retry 3 https://codeload.github.com/ggml-org/llama.cpp/tar.gz/d81235049384534c167caea52b85a694f6103d14 -o src.tar.gz
+          mkdir llama-src
+          tar xzf src.tar.gz -C llama-src --strip-components=1
+          curl -fsSL --retry 3 https://github.com/ggml-org/llama.cpp/releases/download/b11429/llama-b11429-bin-ubuntu-x64.tar.gz -o llama.tar.gz
+          echo 'f6d25dde8f51133143d1453da4fd5f73b145127177612a283bf7995957af3392  llama.tar.gz' | sha256sum -c
+          tar xzf llama.tar.gz
+          python3.12 -m venv venv
+          venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1
+          venv/bin/pip install -r llama-src/requirements/requirements-convert_legacy_llama.txt
+      - name: Quantize the text model
+        run: |
+          venv/bin/python llama-src/convert_hf_to_gguf.py model --outtype f16 --outfile qwen-f16.gguf
+          llama-b11429/llama-quantize qwen-f16.gguf "$GGUF" Q4_K_M 4
+      - name: Build and test on CPU with the converted model
+        run: |
+          cargo build --release --locked 2>&1 | tee build.log || {
+            grep -iE 'error:|fatal|failed:|panicked' build.log | tail -10 | sed 's/^/::error::/'
+            exit 1
+          }
+          cargo test --release --locked -- --include-ignored
+          cp target/release/dirtcheapsmart .
+          ./dirtcheapsmart --device cpu --bench
+      - name: Attach Linux binary and GGUF to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dirtcheapsmart "$GGUF" QWEN-LICENSE.txt
+  package:
+    needs: build
+    if: always() && (inputs.package_only || needs.build.result == 'success')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Bundle the two executables, model and notices
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "$TAG" --json isDraft -q .isDraft)" = true
+          name="dirtcheapsmart-${TAG#v}-x64"
+          mkdir "$name"
+          for file in dirtcheapsmart dirtcheapsmart.exe "$GGUF" QWEN-LICENSE.txt; do
+            gh release download "$TAG" -p "$file" -D "$name"
+          done
+          chmod +x "$name/dirtcheapsmart"
+          cp README.md THIRD-PARTY.txt "$name"
+          zip -qr -1 "$name.zip" "$name"
+          unzip -tq "$name.zip"
+          sha256sum "$name.zip" > SHA256SUMS
+          (cd "$name" && sha256sum dirtcheapsmart dirtcheapsmart.exe "$GGUF" QWEN-LICENSE.txt) >> SHA256SUMS
+          gh release upload "$TAG" "$name.zip" SHA256SUMS THIRD-PARTY.txt
