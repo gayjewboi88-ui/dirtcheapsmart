@@ -1,0 +1,35 @@
+name: Import Qwen3.5-0.8B
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download the official checkpoint and record its revision
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/hf"
+          source "$RUNNER_TEMP/hf/bin/activate"
+          pip install 'huggingface_hub>=1,<2'
+          python - <<'PY'
+          from huggingface_hub import model_info, snapshot_download
+          from pathlib import Path
+          repo = "Qwen/Qwen3.5-0.8B"
+          revision = model_info(repo).sha
+          assert revision
+          snapshot_download(repo, revision=revision, local_dir="model")
+          assert any(p.stat().st_size > 100000000 for p in Path("model").glob("*.safetensors"))
+          Path("model/REVISION").write_text(revision + "\n")
+          PY
+          tar --exclude=model/.cache -cf Qwen3.5-0.8B.tar model
+          sha256sum Qwen3.5-0.8B.tar > SHA256SUMS
+      - name: Attach checkpoint and checksum to a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "qwen-$(cat model/REVISION)" Qwen3.5-0.8B.tar SHA256SUMS \
+            --target "$GITHUB_SHA" --title "Qwen3.5-0.8B" \
+            --notes "Official https://huggingface.co/Qwen/Qwen3.5-0.8B/tree/$(cat model/REVISION) checkpoint. See the included license."
